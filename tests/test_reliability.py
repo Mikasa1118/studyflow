@@ -63,7 +63,7 @@ def test_write_failure_preserves_destination(
     options = ["--force"] if force else []
     with patch("studyflow.reports.csv.writer", side_effect=OSError("disk full")):
         error = invoke(database, "export", "csv", str(target), *options, code=1)
-    assert "disk full" in error
+    assert "disk full" in " ".join(error.split())
     assert set(tmp_path.iterdir()) == before
     if force:
         assert target.read_bytes() == b"previous export"
