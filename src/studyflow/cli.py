@@ -238,6 +238,26 @@ def _show_stats(
     console.print(table)
 
 
+def _delete_task(database: Path, task_id: int, yes: bool, console: Console) -> str:
+    confirmed = None
+    if not yes:
+        # Release the read transaction before waiting for interactive input.
+        with open_database(database) as db:
+            confirmed = StudyFlow(db).get_task(task_id)
+        console.print(
+            Text(f'Delete task {task_id} "{confirmed.title}"? [y/N] '), end=""
+        )
+        try:
+            answer = input().strip().casefold()
+        except EOFError:
+            answer = ""
+        if answer not in {"y", "yes"}:
+            return "Deletion cancelled."
+    with open_database(database) as db:
+        StudyFlow(db).delete_task(task_id, expected=confirmed)
+    return f"Deleted task {task_id}."
+
+
 def _dispatch(
     args: argparse.Namespace, flow: StudyFlow, console: Console, database: Path
 ) -> str | None:
@@ -303,20 +323,6 @@ def _dispatch(
             complete = args.action == "complete"
             flow.set_completed(args.task_id, complete)
             return f"{'Completed' if complete else 'Reopened'} task {args.task_id}."
-        case "task", "delete":
-            if not args.yes:
-                task = flow.get_task(args.task_id)
-                console.print(
-                    Text(f'Delete task {task.id} "{task.title}"? [y/N] '), end=""
-                )
-                try:
-                    answer = input().strip().casefold()
-                except EOFError:
-                    answer = ""
-                if answer not in {"y", "yes"}:
-                    return "Deletion cancelled."
-            flow.delete_task(args.task_id)
-            return f"Deleted task {args.task_id}."
     return None
 
 
@@ -337,8 +343,11 @@ def main(argv: list[str] | None = None) -> int:
         except RuntimeError as error:
             raise StudyFlowError(f"Cannot resolve database path. {error}") from error
         console = Console()
-        with open_database(path) as db:
-            message = _dispatch(args, StudyFlow(db), console, path)
+        if (args.group, args.action) == ("task", "delete"):
+            message = _delete_task(path, args.task_id, args.yes, console)
+        else:
+            with open_database(path) as db:
+                message = _dispatch(args, StudyFlow(db), console, path)
         if message:
             console.print(Text(message))
     except StudyFlowError as error:

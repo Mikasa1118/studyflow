@@ -138,6 +138,8 @@ class StudyFlow:
             raise StudyFlowError(f"Task {task_id} is already {status}.")
         database.update_task(self.db, replace(task, completed=completed))
 
-    def delete_task(self, task_id: int) -> None:
-        self.get_task(task_id)
+    def delete_task(self, task_id: int, *, expected: Task | None = None) -> None:
+        current = self.get_task(task_id)
+        if expected is not None and current != expected:
+            raise StudyFlowError(f"Task {task_id} changed. Review it before deleting.")
         database.delete_task(self.db, task_id)

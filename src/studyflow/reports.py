@@ -4,6 +4,8 @@ import csv
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import TextIO
 
 from .models import Course, StudyFlowError, Task
 from .services import overdue_tasks, upcoming_tasks
@@ -67,44 +69,84 @@ def _spreadsheet_text(value: str) -> str:
     return value
 
 
+def _write_csv(tasks: list[Task], file: TextIO) -> None:
+    writer = csv.writer(file, quoting=csv.QUOTE_ALL)
+    writer.writerow(
+        [
+            "id",
+            "course",
+            "title",
+            "description",
+            "due_date",
+            "type",
+            "priority",
+            "status",
+        ]
+    )
+    for task in tasks:
+        writer.writerow(
+            [
+                task.id,
+                _spreadsheet_text(task.course.name),
+                _spreadsheet_text(task.title),
+                _spreadsheet_text(task.description),
+                task.due.isoformat(),
+                task.task_type.value,
+                task.priority.value,
+                "completed" if task.completed else "open",
+            ]
+        )
+
+
+def _check_destination(path: Path, database: Path) -> None:
+    target = path.resolve()
+    active = database.resolve()
+    if target == active or (
+        path.exists() and database.exists() and path.samefile(database)
+    ):
+        raise StudyFlowError("Cannot export CSV over the active database.")
+    for suffix in ("-journal", "-wal", "-shm"):
+        if target == active.with_name(active.name + suffix):
+            raise StudyFlowError("Cannot export CSV to an SQLite working file.")
+    if path.exists() and not path.is_file():
+        raise StudyFlowError(f"Cannot export CSV to {path}. Choose a file path.")
+
+
+def _replace_csv(tasks: list[Task], target: Path) -> None:
+    # Check write access without truncating the file, even on a writable directory.
+    with target.open("r+b") as existing:
+        if existing.read(16) == b"SQLite format 3\x00":
+            raise StudyFlowError("Cannot export CSV over an SQLite database.")
+
+    file = NamedTemporaryFile(
+        mode="w", dir=target.parent, encoding="utf-8-sig", newline="", delete=False
+    )
+    temp = Path(file.name)
+    try:
+        with file:
+            _write_csv(tasks, file)
+        # Close the file before replacing the destination on Windows.
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
 def export_csv(tasks: list[Task], path: Path, *, force: bool, database: Path) -> None:
-    """Create an Excel-friendly CSV, never replacing the active database."""
+    """Write a new CSV exclusively or replace a previous export after a full write."""
     try:
         path = path.expanduser()
-        if path.exists():
-            if not path.is_file():
-                raise StudyFlowError(
-                    f"Cannot export CSV to {path}. Choose a file path."
-                )
-            if database.exists() and path.samefile(database):
-                raise StudyFlowError("Cannot export CSV over the active database.")
-        with path.open("w" if force else "x", encoding="utf-8-sig", newline="") as file:
-            writer = csv.writer(file, quoting=csv.QUOTE_ALL)
-            writer.writerow(
-                [
-                    "id",
-                    "course",
-                    "title",
-                    "description",
-                    "due_date",
-                    "type",
-                    "priority",
-                    "status",
-                ]
-            )
-            for task in tasks:
-                writer.writerow(
-                    [
-                        task.id,
-                        _spreadsheet_text(task.course.name),
-                        _spreadsheet_text(task.title),
-                        _spreadsheet_text(task.description),
-                        task.due.isoformat(),
-                        task.task_type.value,
-                        task.priority.value,
-                        "completed" if task.completed else "open",
-                    ]
-                )
+        _check_destination(path, database)
+        if force and path.exists():
+            _replace_csv(tasks, path.resolve())
+            return
+
+        file = path.open("x", encoding="utf-8-sig", newline="")
+        try:
+            with file:
+                _write_csv(tasks, file)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
     except FileExistsError as error:
         raise StudyFlowError(
             f"{path} already exists. Use --force to replace it."

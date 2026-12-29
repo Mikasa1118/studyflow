@@ -3,10 +3,17 @@
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from datetime import date
 from pathlib import Path
 
-from .models import Course, Priority, Task, TaskDetails, TaskType
+from .models import (
+    Course,
+    Priority,
+    StudyFlowError,
+    Task,
+    TaskDetails,
+    TaskType,
+    parse_date,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS courses (
@@ -98,12 +105,18 @@ def insert_task(db: sqlite3.Connection, task: TaskDetails) -> int:
 
 
 def _task(row: sqlite3.Row) -> Task:
+    try:
+        due = parse_date(row["due"])
+    except (StudyFlowError, TypeError) as error:
+        raise StudyFlowError(
+            f"Invalid due date stored for task {row['id']}. Expected YYYY-MM-DD."
+        ) from error
     return Task(
         id=row["id"],
         course=Course(row["course_id"], row["course_name"]),
         title=row["title"],
         description=row["description"],
-        due=date.fromisoformat(row["due"]),
+        due=due,
         task_type=TaskType(row["task_type"]),
         priority=Priority(row["priority"]),
         completed=bool(row["completed"]),

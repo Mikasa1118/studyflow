@@ -5,7 +5,7 @@ help students decide what to study next, plan the week across courses, and
 see how much work they have completed. It is an independent university course
 project by Mikasa1118.
 
-## Stage 3
+## Stage 4
 
 StudyFlow manages courses and tasks locally. You can set deadlines and
 priorities, edit tasks, mark them complete, reopen them, and delete them.
@@ -92,6 +92,8 @@ export csv PATH [--force]
 - Edits require at least one field. Omitted fields stay unchanged. Use
   `--description=""` to clear the description.
 - Deletion prompts for `y` or `yes` unless you pass `--yes`. Press Enter to cancel.
+  StudyFlow releases the database while you decide. If the task changes
+  before confirmation, review it and repeat the command.
 - Exit codes are 0 for success or declined deletion, 1 for a business rule,
   database, or export error, 2 for invalid command arguments, and 130 for
   interruption.
@@ -125,8 +127,15 @@ zero counts and 0.0% completion.
 
 `export csv PATH` writes every task in `task list` order. The destination
 directory must exist. An existing file requires explicit replacement with
-`uv run studyflow --db demo.db export csv tasks.csv --force`. The active
-database is protected even with `--force`.
+`uv run studyflow --db demo.db export csv tasks.csv --force`. StudyFlow writes
+a replacement in the same directory before swapping it into place. If the
+write fails, the previous export remains intact. Close the file in Excel if
+Windows reports that the destination is locked.
+
+Even with `--force`, StudyFlow rejects the active database, its SQLite
+journal, WAL and shared-memory paths, and files with a standard SQLite
+database header. Check the destination carefully. Other existing files can
+still be replaced.
 
 The file uses comma separators, quoted fields and UTF-8 with a byte order
 mark for Excel. Commas, double quotes, Unicode and multiline descriptions
@@ -156,8 +165,8 @@ access the same data.
 The `courses` table stores numeric IDs, display names, and unique case-folded
 names. The `tasks` table links each task to a course by foreign key and stores
 the title, description, ISO due date, type, priority, and completion flag.
-Renaming a course keeps its task links intact. Each command runs in a
-transaction with foreign keys enabled. Stage 3 uses the existing Stage 2
+Renaming a course keeps its task links intact. Database changes run in
+transactions with foreign keys enabled. Stage 4 uses the existing Stage 2
 schema and requires no migration. Reporting and export use the current data
 without updating tasks.
 
@@ -169,14 +178,51 @@ without updating tasks.
 - Plans use due dates only. They do not allocate study hours or reschedule work.
 - Reports and exports load the selected tasks into memory and are intended for
   personal study collections. CSV export is one-way and omits empty courses.
+- SQLite permits one writer at a time. If another process holds a write lock,
+  retry after it finishes. Invalid dates in manually edited databases must
+  be corrected in the database or restored from a backup.
+- Replacing a CSV requires access to the original file and write permission
+  in its directory. It creates a new file, so existing hard links and custom
+  file permissions may not carry over.
 
 ## Development
 
+Run `uv sync --locked` once from the repository root to populate the environment
+and cache. The checks below work offline after setup. Use the same commands
+in PowerShell or a Linux shell with Python 3.13 or newer and Git available.
+
 ```sh
-uv run ruff format --check .
-uv run ruff check .
-uv run pytest --cov=studyflow --cov-branch --cov-report=term-missing
+uv lock --check --offline
+uv run --locked --offline ruff check .
+uv run --locked --offline ruff format --check .
+uv run --locked --offline pytest --cov=studyflow --cov-branch --cov-report=term-missing -q
+git diff --check
 ```
+
+Ruff targets Python 3.13 with an 88-character line length. The selected
+lint rules are `E4`, `E7`, `E9`, `F`, `I`, `B` and `UP`.
+
+### Optional pre-commit checks
+
+Validate the configuration and run the checks against tracked Python files
+without installing a Git hook.
+
+```sh
+uv run --locked --offline pre-commit validate-config
+uv run --locked --offline pre-commit run --all-files
+```
+
+To enable the checks on staged Python files in your local clone, run this
+once. Git needs `uv` on its PATH when you commit.
+
+```sh
+uv run --locked --offline pre-commit install
+```
+
+Both checks use the Ruff version in `uv.lock` and report issues without
+editing files. Run pytest separately.
+
+### Project structure
 
 Tests use temporary databases and export files. In `src/studyflow/`,
 `models.py` defines data and validation, `database.py` handles SQLite, and
