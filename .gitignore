@@ -1,0 +1,45 @@
+# Virtual environments
+.venv
+venv/
+env/
+ENV/
+
+# Python and tool caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+
+# Coverage data and reports
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+coverage.json
+coverage.lcov
+
+# Build and distribution artifacts
+build/
+dist/
+wheels/
+*.whl
+*.egg-info
+*.egg
+.eggs/
+
+# Local SQLite databases, journals, and write-ahead logs
+*.db
+*.sqlite
+*.sqlite3
+*.db-*
+*.sqlite-*
+*.sqlite3-*
+
+# Local environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.sample

@@ -1,0 +1,28 @@
+[project]
+name = "studyflow"
+version = "0.1.0"
+description = "A command-line tool for students to manage study tasks and track progress across courses."
+readme = "README.md"
+license = "MIT"
+authors = [
+    { name = "Mikasa1118" },
+]
+requires-python = ">=3.13"
+dependencies = [
+    "rich>=15.0.0",
+]
+
+[project.scripts]
+studyflow = "studyflow:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8",
+]
