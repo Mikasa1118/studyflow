@@ -5,12 +5,14 @@ help students decide what to study next, plan the week across courses, and
 see how much work they have completed. It is an independent university course
 project by Mikasa1118.
 
-## Stage 2
+## Stage 3
 
 StudyFlow manages courses and tasks locally. You can set deadlines and
 priorities, edit tasks, mark them complete, reopen them, and delete them.
 Rich tables show course IDs and tasks in due date order. Task lists can be
-filtered by course, completion status, or both.
+filtered by course, completion status, or both. Review upcoming and overdue
+work, plan seven days at a time, compare progress across courses, and export
+all your tasks to CSV.
 
 ## Quick start
 
@@ -24,8 +26,9 @@ uv run studyflow --help
 
 ### Try a separate database
 
-Start with a new file named `demo.db` so the first course and task each get
-ID 1. If that file already exists, use a fresh filename throughout the example.
+Start with an unused database filename so the first course and task each get
+ID 1. The example uses `demo.db` and writes `tasks.csv` in the current directory.
+Choose fresh names throughout if either file already exists.
 
 ```sh
 uv run studyflow --db demo.db course add "Calculus"
@@ -36,12 +39,22 @@ uv run studyflow --db demo.db task edit 1 --description "Exercises 1-5"
 uv run studyflow --db demo.db task complete 1
 uv run studyflow --db demo.db task list --course 1 --status completed
 uv run studyflow --db demo.db task reopen 1
+uv run studyflow --db demo.db task add "Review notes" --course 1 --due 2027-03-09 --type study
+uv run studyflow --db demo.db task add "Quiz" --course 1 --due 2027-03-10 --type exam
+uv run studyflow --db demo.db task complete 3
 uv run studyflow --db demo.db task list --status open
-uv run studyflow --db demo.db task delete 1 --yes
+uv run studyflow --db demo.db task upcoming --days 7 --as-of 2027-03-10
+uv run studyflow --db demo.db task overdue --as-of 2027-03-10
+uv run studyflow --db demo.db report week --start 2027-03-10
+uv run studyflow --db demo.db report stats --as-of 2027-03-10
+uv run studyflow --db demo.db export csv tasks.csv
 ```
 
-The first task listing shows the completed problem set under Calculus I.
-The second shows it open again. The last command deletes the example task.
+The March 10–16 plan shows **Problem set** on March 12 and **Review notes**
+in the separate overdue section. The completed quiz appears in the CSV and
+counts toward progress. Expect 3 tasks, 1 completed, 2 incomplete, 1 overdue,
+and 33.3% completion. To remove the example quiz, run
+`uv run studyflow --db demo.db task delete 3` and confirm at the prompt.
 
 ## Command reference
 
@@ -59,50 +72,117 @@ task edit TASK_ID [--title TITLE] [--course ID] [--due YYYY-MM-DD] [--descriptio
 task complete TASK_ID
 task reopen TASK_ID
 task delete TASK_ID [--yes]
+task upcoming [--days N] [--as-of YYYY-MM-DD]
+task overdue [--as-of YYYY-MM-DD]
+
+report week [--start YYYY-MM-DD]
+report stats [--as-of YYYY-MM-DD]
+export csv PATH [--force]
 ```
+
+### Courses and tasks
 
 - Course names and task titles cannot be blank. Course names are unique
   after trimming surrounding whitespace and ignoring case.
 - New tasks start open and require an existing course and a valid calendar
   date. Types are `assignment` (default), `exam`, and `study`. Priorities are
   `low`, `medium` (default), and `high`.
-- Lists include all statuses by default. Tasks with the same due date are
-  ordered by ID. A description appears below the task title.
+- `task list` includes all statuses by default and sorts by due date, then
+  ID. A description appears below the task title.
 - Edits require at least one field. Omitted fields stay unchanged. Use
   `--description=""` to clear the description.
 - Deletion prompts for `y` or `yes` unless you pass `--yes`. Press Enter to cancel.
-- Exit codes are 0 for success or declined deletion, 1 for a business rule
-  or database error, 2 for invalid command arguments, and 130 for interruption.
+- Exit codes are 0 for success or declined deletion, 1 for a business rule,
+  database, or export error, 2 for invalid command arguments, and 130 for
+  interruption.
+
+### Deadlines and weekly planning
+
+Dates use `YYYY-MM-DD`. The reference date defaults to your computer's local
+date. Use `--as-of` for deadline views and statistics, or `--start` for a week.
+
+- `task upcoming` shows open tasks over a positive number of calendar days
+  (default 7). The first day counts. Use `--days 1` for just that date.
+- `task overdue` shows open tasks due strictly before the reference date.
+- `report week` groups open tasks by due date for seven consecutive days,
+  starting on the requested date. Every day has a count, including empty
+  days. Earlier open tasks appear separately. The plan leaves deadlines and
+  task status unchanged.
+
+These views sort by earliest deadline, then priority from high to low, then
+ascending task ID. Completed tasks are excluded. The date range must end
+on or before `9999-12-31`.
+
+### Progress
+
+`report stats` shows overall totals and one row per course. Overdue tasks
+are a subset of incomplete tasks. Completion equals completed tasks divided
+by total tasks, displayed as a percentage to one decimal place. The overall
+percentage uses all tasks across courses. An empty database or course shows
+zero counts and 0.0% completion.
+
+### CSV export
+
+`export csv PATH` writes every task in `task list` order. The destination
+directory must exist. An existing file requires explicit replacement with
+`uv run studyflow --db demo.db export csv tasks.csv --force`. The active
+database is protected even with `--force`.
+
+The file uses comma separators, quoted fields and UTF-8 with a byte order
+mark for Excel. Commas, double quotes, Unicode and multiline descriptions
+are preserved. An empty export still includes the header.
+
+```text
+id,course,title,description,due_date,type,priority,status
+```
+
+`course` holds the display name. Status is `open` or `completed`.
+
+To reduce [spreadsheet formula injection](https://owasp.org/www-community/attacks/CSV_Injection),
+StudyFlow prefixes a single apostrophe to course names, titles and descriptions
+that begin with `=`, `+`, `-`, `@`, their full-width equivalents, a tab, a carriage
+return or a line feed. The check also looks past leading spaces and byte order
+marks. This changes only the exported field. A CSV reader may display the
+apostrophe. Spreadsheet programs can remove escapes when saving a file again,
+so import untrusted text columns as text.
 
 ## Storage
 
 By default, StudyFlow creates `~/.studyflow/studyflow.db` in your home
-directory. Put `--db PATH` before `course` or `task` to select a different
-SQLite file. Use the same path on each invocation to access the same data.
+directory. Put `--db PATH` before `course`, `task`, `report`, or `export` to
+select a different SQLite file. Use the same path on each invocation to
+access the same data.
 
 The `courses` table stores numeric IDs, display names, and unique case-folded
 names. The `tasks` table links each task to a course by foreign key and stores
 the title, description, ISO due date, type, priority, and completion flag.
 Renaming a course keeps its task links intact. Each command runs in a
-transaction with foreign keys enabled.
+transaction with foreign keys enabled. Stage 3 uses the existing Stage 2
+schema and requires no migration. Reporting and export use the current data
+without updating tasks.
+
+## Known limitations
+
+- The database stores current completion flags without a history of changes.
+  `--as-of` changes the deadline comparison. It cannot reconstruct which tasks
+  were complete on a past date.
+- Plans use due dates only. They do not allocate study hours or reschedule work.
+- Reports and exports load the selected tasks into memory and are intended for
+  personal study collections. CSV export is one-way and omits empty courses.
 
 ## Development
 
 ```sh
 uv run ruff format --check .
 uv run ruff check .
-uv run pytest --cov=studyflow --cov-report=term-missing
+uv run pytest --cov=studyflow --cov-branch --cov-report=term-missing
 ```
 
-Tests use temporary databases. See [AGENTS.md](AGENTS.md) for module
-responsibilities and development conventions.
-
-## Planned for the next stage
-
-- Dedicated upcoming and overdue task views.
-- Weekly study plans and reports.
-- Progress statistics.
-- CSV export.
+Tests use temporary databases and export files. In `src/studyflow/`,
+`models.py` defines data and validation, `database.py` handles SQLite, and
+`services.py` manages tasks, courses and deadline selection. `reports.py`
+builds weekly plans, statistics and CSV files. `cli.py` handles arguments and
+Rich output through the `studyflow:main` entry point in `__init__.py`.
 
 ## License
 

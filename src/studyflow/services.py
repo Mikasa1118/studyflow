@@ -1,8 +1,9 @@
 """Course and task operations, independent of terminal I/O."""
 
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 
 from . import database
 from .models import (
@@ -14,6 +15,32 @@ from .models import (
     TaskType,
     required_text,
 )
+
+_PRIORITY_RANK = {Priority.HIGH: 0, Priority.MEDIUM: 1, Priority.LOW: 2}
+
+
+def _deadline_order(task: Task) -> tuple[date, int, int]:
+    return task.due, _PRIORITY_RANK[task.priority], task.id
+
+
+def upcoming_tasks(tasks: Iterable[Task], as_of: date, days: int) -> list[Task]:
+    """Count the reference date as day one."""
+    if not 1 <= days <= (date.max - as_of).days + 1:
+        raise StudyFlowError(
+            "The date range must include at least one day and end by 9999-12-31."
+        )
+    end = as_of + timedelta(days=days - 1)
+    return sorted(
+        (task for task in tasks if not task.completed and as_of <= task.due <= end),
+        key=_deadline_order,
+    )
+
+
+def overdue_tasks(tasks: Iterable[Task], as_of: date) -> list[Task]:
+    return sorted(
+        (task for task in tasks if not task.completed and task.due < as_of),
+        key=_deadline_order,
+    )
 
 
 class StudyFlow:

@@ -21,7 +21,8 @@ from .models import (
     parse_date,
     parse_id,
 )
-from .services import StudyFlow
+from .reports import Progress, WeekPlan, export_csv, statistics, weekly_plan
+from .services import StudyFlow, overdue_tasks, upcoming_tasks
 
 
 def _id(value: str) -> int:
@@ -36,6 +37,12 @@ def _date(value: str) -> date:
         return parse_date(value)
     except StudyFlowError as error:
         raise argparse.ArgumentTypeError(str(error)) from error
+
+
+def _days(value: str) -> int:
+    if not value.isdecimal() or int(value) < 1:
+        raise argparse.ArgumentTypeError("Days must be a positive integer.")
+    return int(value)
 
 
 def _task_fields(parser: argparse.ArgumentParser, *, adding: bool) -> None:
@@ -113,6 +120,37 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("task_id", type=_id)
         if action == "delete":
             command.add_argument("--yes", action="store_true", help="Skip confirmation")
+
+    upcoming = tasks.add_parser("upcoming", help="Show open tasks due from today")
+    upcoming.add_argument(
+        "--days",
+        type=_days,
+        default=7,
+        help="Days including the first day (default: 7)",
+    )
+    overdue = tasks.add_parser("overdue", help="Show open tasks past their due date")
+    reports = groups.add_parser(
+        "report", help="Plan and review study progress"
+    ).add_subparsers(dest="action", required=True)
+    week = reports.add_parser("week", help="Group open tasks by day for seven days")
+    week.add_argument(
+        "--start", type=_date, metavar="YYYY-MM-DD", help="First day (default: today)"
+    )
+    stats = reports.add_parser("stats", help="Show overall and per-course progress")
+    for command in (upcoming, overdue, stats):
+        command.add_argument(
+            "--as-of",
+            type=_date,
+            metavar="YYYY-MM-DD",
+            help="Reference date (default: today)",
+        )
+
+    exports = groups.add_parser("export", help="Export local data").add_subparsers(
+        dest="action", required=True
+    )
+    csv = exports.add_parser("csv", help="Export all tasks to CSV", allow_abbrev=False)
+    csv.add_argument("path", type=Path, metavar="PATH", help="Destination CSV file")
+    csv.add_argument("--force", action="store_true", help="Replace an existing file")
     return parser
 
 
@@ -126,11 +164,15 @@ def _show_courses(console: Console, courses: list[Course]) -> None:
     console.print(table)
 
 
-def _show_tasks(console: Console, tasks: list[Task]) -> None:
+def _show_tasks(
+    console: Console, tasks: list[Task], heading: str | None = None
+) -> None:
     if not tasks:
+        if heading:
+            console.print(heading, style="bold")
         console.print("No matching tasks.")
         return
-    table = Table(title="Tasks", show_lines=True)
+    table = Table(title=heading or "Tasks", show_lines=True)
     table.add_column("ID", justify="right")
     table.add_column("Course", overflow="fold")
     table.add_column("Task", overflow="fold")
@@ -158,8 +200,46 @@ def _show_tasks(console: Console, tasks: list[Task]) -> None:
     console.print(table)
 
 
+def _show_week(console: Console, plan: WeekPlan) -> None:
+    table = Table("Day", "Count", "Open tasks", title="Weekly plan", show_lines=True)
+    for day, tasks in plan.days.items():
+        entries = [
+            f"#{t.id}  {t.course.name} / {t.title} ({t.priority})" for t in tasks
+        ]
+        table.add_row(
+            f"{day:%a} {day.isoformat()}", str(len(tasks)), Text("\n".join(entries))
+        )
+    console.print(table)
+    _show_tasks(console, plan.overdue, f"Overdue before the plan ({len(plan.overdue)})")
+
+
+def _show_stats(
+    console: Console, as_of: date, overall: Progress, by_course: dict[Course, Progress]
+) -> None:
+    table = Table(title=f"Study progress as of {as_of}")
+    table.add_column("Course", overflow="fold")
+    for label in ("Total", "Completed", "Incomplete", "Overdue", "Completion"):
+        table.add_column(label, justify="right")
+
+    def add_row(name: str, progress: Progress) -> None:
+        table.add_row(
+            Text(name),
+            str(progress.total),
+            str(progress.completed),
+            str(progress.incomplete),
+            str(progress.overdue),
+            f"{progress.percentage:.1f}%",
+        )
+
+    add_row("Overall", overall)
+    table.add_section()
+    for course, progress in by_course.items():
+        add_row(course.name, progress)
+    console.print(table)
+
+
 def _dispatch(
-    args: argparse.Namespace, flow: StudyFlow, console: Console
+    args: argparse.Namespace, flow: StudyFlow, console: Console, database: Path
 ) -> str | None:
     """Return success messages for display after the transaction commits."""
     match args.group, args.action:
@@ -184,6 +264,30 @@ def _dispatch(
         case "task", "list":
             completed = {"all": None, "open": False, "completed": True}[args.status]
             _show_tasks(console, flow.list_tasks(args.course, completed))
+        case "task", "upcoming":
+            as_of = args.as_of or date.today()
+            tasks = upcoming_tasks(flow.list_tasks(completed=False), as_of, args.days)
+            unit = "day" if args.days == 1 else "days"
+            _show_tasks(console, tasks, f"Upcoming from {as_of} ({args.days} {unit})")
+        case "task", "overdue":
+            as_of = args.as_of or date.today()
+            tasks = overdue_tasks(flow.list_tasks(completed=False), as_of)
+            _show_tasks(console, tasks, f"Overdue before {as_of}")
+        case "report", "week":
+            plan = weekly_plan(
+                flow.list_tasks(completed=False), args.start or date.today()
+            )
+            _show_week(console, plan)
+        case "report", "stats":
+            as_of = args.as_of or date.today()
+            overall, by_course = statistics(
+                flow.list_courses(), flow.list_tasks(), as_of
+            )
+            _show_stats(console, as_of, overall, by_course)
+        case "export", "csv":
+            tasks = flow.list_tasks()
+            export_csv(tasks, args.path, force=args.force, database=database)
+            return f"Exported {len(tasks)} tasks to {args.path}."
         case "task", "edit":
             flow.edit_task(
                 args.task_id,
@@ -234,7 +338,7 @@ def main(argv: list[str] | None = None) -> int:
             raise StudyFlowError(f"Cannot resolve database path. {error}") from error
         console = Console()
         with open_database(path) as db:
-            message = _dispatch(args, StudyFlow(db), console)
+            message = _dispatch(args, StudyFlow(db), console, path)
         if message:
             console.print(Text(message))
     except StudyFlowError as error:
