@@ -5,7 +5,7 @@ help students decide what to study next, plan the week across courses, and
 see how much work they have completed. It is an independent university course
 project by Mikasa1118.
 
-## Stage 4
+## Features
 
 StudyFlow manages courses and tasks locally. You can set deadlines and
 priorities, edit tasks, mark them complete, reopen them, and delete them.
@@ -14,18 +14,63 @@ filtered by course, completion status, or both. Review upcoming and overdue
 work, plan seven days at a time, compare progress across courses, and export
 all your tasks to CSV.
 
-## Quick start
+## Run from a checkout
 
 Install Python 3.13 or newer and uv, then run these commands from the
 repository root.
 
 ```sh
-uv sync --locked
+uv sync --locked --group dev
 uv run studyflow --help
+```
+
+## Build and install StudyFlow
+
+From the repository root, use uv 0.14.0 to match CI.
+
+```sh
+uv build
+```
+
+Version 0.1.0 produces two files under `dist/`.
+
+| File | Purpose |
+| --- | --- |
+| `studyflow-0.1.0-py3-none-any.whl` | Python wheel for direct installation on Windows or Linux |
+| `studyflow-0.1.0.tar.gz` | Source distribution for building and installing from source |
+
+To install the CLI independently of the checkout, activate a fresh Python
+3.13 or newer virtual environment with pip. Install **one** distribution.
+For the wheel, run the following from the repository root.
+
+```sh
+python -m pip install ./dist/studyflow-0.1.0-py3-none-any.whl
+```
+
+To build from the source distribution instead, use this command.
+
+```sh
+python -m pip install ./dist/studyflow-0.1.0.tar.gz
+```
+
+Pip resolves runtime dependencies, including Rich. A source installation
+also needs the `uv_build` backend. If you downloaded the CI artifact, extract
+the ZIP and adjust the package path to the extracted file.
+
+With the environment active, run the installed command from any directory.
+For example, use a new database in the current directory.
+
+```sh
+studyflow --help
+studyflow --db sample.db course add "Biology"
+studyflow --db sample.db task add "Read chapter 3" --course 1 --due 2027-03-12 --type study
+studyflow --db sample.db task list
 ```
 
 ### Try a separate database
 
+The longer example below runs from the checkout. If you installed the package,
+replace `uv run studyflow` with `studyflow` throughout.
 Start with an unused database filename so the first course and task each get
 ID 1. The example uses `demo.db` and writes `tasks.csv` in the current directory.
 Choose fresh names throughout if either file already exists.
@@ -58,8 +103,9 @@ and 33.3% completion. To remove the example quiz, run
 
 ## Command reference
 
-Run `uv run studyflow [--db PATH]` followed by one command below. Brackets
-indicate optional arguments. Use `--help` after any command for its options.
+Run `studyflow [--db PATH]` followed by one command below. From the checkout,
+prefix the command with `uv run`. Brackets indicate optional arguments.
+Use `--help` after any command for its options.
 
 ```text
 course add NAME
@@ -166,7 +212,7 @@ The `courses` table stores numeric IDs, display names, and unique case-folded
 names. The `tasks` table links each task to a course by foreign key and stores
 the title, description, ISO due date, type, priority, and completion flag.
 Renaming a course keeps its task links intact. Database changes run in
-transactions with foreign keys enabled. Stage 4 uses the existing Stage 2
+transactions with foreign keys enabled. StudyFlow uses the existing Stage 2
 schema and requires no migration. Reporting and export use the current data
 without updating tasks.
 
@@ -184,6 +230,24 @@ without updating tasks.
 - Replacing a CSV requires access to the original file and write permission
   in its directory. It creates a new file, so existing hard links and custom
   file permissions may not carry over.
+
+## Continuous integration
+
+The [CI workflow](.github/workflows/ci.yml) runs on pushes to any branch
+and on pull requests targeting `main`. It uses read-only repository contents
+access, Python 3.13 and uv 0.14.0.
+
+1. The `test` matrix runs on `ubuntu-latest` and `windows-latest`. Each runner
+   installs the project and development dependencies from `uv.lock`, runs
+   pytest with statement and branch coverage, and checks Ruff lint and format.
+2. After both runners succeed, `package-build` runs `uv build` on Ubuntu.
+   It requires one nonempty wheel and one nonempty source archive before
+   uploading both as the `studyflow-distributions` artifact.
+
+To check a run, open **Actions → CI** on GitHub and select the relevant
+commit. The test logs include coverage results. After a successful upload,
+download **studyflow-distributions** under **Artifacts** on the run summary.
+The workflow has no publishing step. Packages stay in the workflow artifact.
 
 ## Development
 

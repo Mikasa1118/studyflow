@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+      - name: Install locked project and development dependencies
+        run: uv sync --locked --group dev
+      - name: Test with statement and branch coverage
+        run: uv run --locked pytest --cov=studyflow --cov-branch --cov-report=term-missing -q
+      - name: Lint
+        run: uv run --locked ruff check .
+      - name: Check formatting
+        run: uv run --locked ruff format --check .
+
+  package-build:
+    name: Build distributions
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+      - name: Build wheel and source distribution
+        run: uv build
+      - name: Require both distributions
+        shell: python
+        run: |
+          from pathlib import Path
+
+          for pattern in ("studyflow-*.whl", "studyflow-*.tar.gz"):
+              files = list(Path("dist").glob(pattern))
+              if len(files) != 1 or not files[0].is_file() or not files[0].stat().st_size:
+                  raise SystemExit(f"Expected one nonempty dist/{pattern}")
+      - name: Upload distributions
+        uses: actions/upload-artifact@v7
+        with:
+          name: studyflow-distributions
+          path: |
+            dist/studyflow-*.whl
+            dist/studyflow-*.tar.gz
+          if-no-files-found: error
